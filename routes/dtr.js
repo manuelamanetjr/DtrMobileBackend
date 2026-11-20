@@ -19,9 +19,7 @@ const toSec  = (hhmmss) => {
 };
 
 // Pair IN/OUT punches of one day → { in, out, hours }
-// in_out_remarks: 1 = IN, 0 = OUT
 function pairDay(punches) {
-  // time_dtr is "HH:mm:ss" and sorts correctly as a string
   const sorted = [...punches].sort((a, b) =>
     a.time_dtr.localeCompare(b.time_dtr)
   );
@@ -39,7 +37,6 @@ function pairDay(punches) {
   return { in: firstIn, out: lastOut, hours };
 }
 
-// Fetch + group + pair a range
 async function buildDays(employee_number, startYmd, endYmd) {
   const [rows] = await pool.query(
     `SELECT date_dtr, time_dtr, in_out_remarks
@@ -52,8 +49,6 @@ async function buildDays(employee_number, startYmd, endYmd) {
 
   const byDate = new Map();
   for (const p of rows) {
-    // dateStrings:true makes date_dtr "YYYY-MM-DD" already,
-    // but slice defensively in case it comes back as a full datetime.
     const d = String(p.date_dtr).slice(0, 10);
     if (!byDate.has(d)) byDate.set(d, []);
     byDate.get(d).push(p);
@@ -79,8 +74,7 @@ async function buildDays(employee_number, startYmd, endYmd) {
   return { days, total_hours: round2(total) };
 }
 
-// ── GET /api/dtr?mode=week&employee_number=X&date=YYYY-MM-DD ──
-// ── GET /api/dtr?mode=month&employee_number=X&year=YYYY&month=M ──
+// ── GET /api/dtr ────────────────────────────────────────────
 router.get('/', async (req, res) => {
   try {
     const { mode, employee_number } = req.query;
@@ -93,11 +87,11 @@ router.get('/', async (req, res) => {
     if (mode === 'week') {
       const date = req.query.date || ymd(new Date());
       const ts   = parseYmd(date);
-      const dow  = ts.getDay();                  // 0 = Sun
+      const dow  = ts.getDay();
       const s    = new Date(ts);
-      s.setDate(ts.getDate() - dow);             // back to Sunday
+      s.setDate(ts.getDate() - dow);
       const e    = new Date(s);
-      e.setDate(s.getDate() + 6);                // forward to Saturday
+      e.setDate(s.getDate() + 6);
       startYmd = ymd(s);
       endYmd   = ymd(e);
     } else if (mode === 'month') {
@@ -107,9 +101,29 @@ router.get('/', async (req, res) => {
         return res.status(400).json({ error: 'year and month required for mode=month' });
       }
       startYmd = `${year}-${pad(month)}-01`;
-      endYmd   = ymd(new Date(year, month, 0));  // last day of month
+      endYmd   = ymd(new Date(year, month, 0));
+    } else if (mode === 'range') {
+      const { start, end } = req.query;
+      if (!start || !end) {
+        return res.status(400).json({ error: 'start and end required for mode=range' });
+      }
+      // Validate YYYY-MM-DD
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
+        return res.status(400).json({ error: 'start and end must be YYYY-MM-DD' });
+      }
+      if (start > end) {
+        return res.status(400).json({ error: 'start must be before or equal to end' });
+      }
+      // Optional safety cap (2 years)
+      const cap = 731;
+      const diff = Math.round((parseYmd(end) - parseYmd(start)) / 86400000) + 1;
+      if (diff > cap) {
+        return res.status(400).json({ error: `range too large (max ${cap} days)` });
+      }
+      startYmd = start;
+      endYmd   = end;
     } else {
-      return res.status(400).json({ error: 'mode must be week or month' });
+      return res.status(400).json({ error: 'mode must be week, month, or range' });
     }
 
     const { days, total_hours } = await buildDays(employee_number, startYmd, endYmd);
