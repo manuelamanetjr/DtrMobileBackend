@@ -87,11 +87,15 @@ router.get('/', async (req, res) => {
     if (mode === 'week') {
       const date = req.query.date || ymd(new Date());
       const ts   = parseYmd(date);
-      const dow  = ts.getDay();
-      const s    = new Date(ts);
-      s.setDate(ts.getDate() - dow);
-      const e    = new Date(s);
-      e.setDate(s.getDate() + 6);
+      const dow  = ts.getDay();                  // 0 = Sun, 1 = Mon
+      const daysToMonday = (dow + 6) % 7;        // If Sun(0) -> 6. If Mon(1) -> 0.
+      
+      const s = new Date(ts);
+      s.setDate(ts.getDate() - daysToMonday);    // back to Monday
+      
+      const e = new Date(s);
+      e.setDate(s.getDate() + 6);                // forward to Sunday
+      
       startYmd = ymd(s);
       endYmd   = ymd(e);
     } else if (mode === 'month') {
@@ -107,14 +111,12 @@ router.get('/', async (req, res) => {
       if (!start || !end) {
         return res.status(400).json({ error: 'start and end required for mode=range' });
       }
-      // Validate YYYY-MM-DD
       if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) {
         return res.status(400).json({ error: 'start and end must be YYYY-MM-DD' });
       }
       if (start > end) {
         return res.status(400).json({ error: 'start must be before or equal to end' });
       }
-      // Optional safety cap (2 years)
       const cap = 731;
       const diff = Math.round((parseYmd(end) - parseYmd(start)) / 86400000) + 1;
       if (diff > cap) {
